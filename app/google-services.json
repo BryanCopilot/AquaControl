@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "403350753263",
+    "project_id": "aquacontrol-7583a",
+    "storage_bucket": "aquacontrol-7583a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:403350753263:android:15ae0d2d882c0d6609f01a",
+        "android_client_info": {
+          "package_name": "com.example.aquacontrol"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCNcbpfuqeeypyLEXyvJ4GHD29yjlvmN-o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
