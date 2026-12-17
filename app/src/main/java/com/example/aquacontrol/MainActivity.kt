@@ -1,6 +1,20 @@
 package com.example.aquacontrol
 
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.ClearCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.launch
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.*
 import android.text.format.DateFormat
@@ -45,29 +59,140 @@ class MainActivity:ComponentActivity(){
 }
 @Composable private fun AquaControl(){
  val auth=remember{FirebaseAuth.getInstance()}
+ val context=LocalContext.current
+ val credentials=remember(context){CredentialManager.create(context)}
+ val scope=rememberCoroutineScope()
+ // Google Services generates this resource only after Firebase supplies a web OAuth client.
+ val googleClientId=remember(context){
+  val id=context.resources.getIdentifier("default_web_client_id","string",context.packageName)
+  if(id==0) null else context.getString(id).takeIf{it.isNotBlank()}
+ }
  var signed by remember{mutableStateOf(auth.currentUser!=null)}
+ DisposableEffect(auth){
+  val listener=FirebaseAuth.AuthStateListener{signed=it.currentUser!=null}
+  auth.addAuthStateListener(listener)
+  onDispose{auth.removeAuthStateListener(listener)}
+ }
+ val database=remember{FirebaseDatabase.getInstance("https://aquacontrol-7583a-default-rtdb.firebaseio.com/")}
  var page by rememberSaveable{mutableStateOf("Inicio")}
  var soil by remember{mutableStateOf<DataSnapshot?>(null)}
  var irrigation by remember{mutableStateOf<DataSnapshot?>(null)}
+ var manual by remember{mutableStateOf<DataSnapshot?>(null)}
+ var lastValid by remember{mutableStateOf<DataSnapshot?>(null)}
+ var firebaseOnline by remember{mutableStateOf(false)}
+ var offset by remember{mutableStateOf<Long?>(null)}
  var error by remember{mutableStateOf("")}
- var now by remember{mutableLongStateOf(System.currentTimeMillis())}
- LaunchedEffect(signed){if(signed)while(true){now=System.currentTimeMillis();kotlinx.coroutines.delay(1000)}}
+ var clock by remember{mutableLongStateOf(System.currentTimeMillis())}
+ var orderId by rememberSaveable{mutableStateOf<String?>(null)}
+ var orderWall by rememberSaveable{mutableLongStateOf(0L)}
+ var ack by remember{mutableStateOf<DataSnapshot?>(null)}
+ var orderError by remember{mutableStateOf("")}
+ var confirm by remember{mutableStateOf(false)}
+ val now=clock+(offset?:0L)
+ fun linkAt(at:Long)=telemetryState(firebaseOnline,offset!=null,at,irrigation.ms("recibidoEn"),irrigation.truth("vigente")&&irrigation.index()!=null)
+ fun eligible(at:Long)=canRequestManual(linkAt(at),at,manual.ms("recibidoEn"),manual.truth("ready"),
+  irrigation.truth("tanqueOK"),irrigation.field("riego")!="0",irrigation.field("bloqueo")!="0")
+ val state=linkAt(now)
+ val ready=eligible(now)
+ val phase=ack.field("estado")
+ val settled=phase in setOf("TERMINADA","RECHAZADA","SIN_CONFIRMACION")
+ val timedOut=orderId!=null&&!settled&&(clock-orderWall>=20_000L)
+ fun requestDose(){
+  val intent=System.currentTimeMillis()+(offset?:0L)
+  if(!eligible(intent)||orderId!=null){orderError="Riego bloqueado: revisa la conexión y el nodo B.";return}
+  val r=database.getReference("aquacontrol/ordenes").push()
+  val id=r.key?:return
+  orderId=id;orderWall=System.currentTimeMillis();ack=null;orderError=""
+  r.setValue(mapOf("op" to "R","creadaEn" to ServerValue.TIMESTAMP,"intentAt" to intent))
+   .addOnFailureListener{if(orderId==id){orderId=null;orderError="Firebase no aceptó la solicitud. Revisa tu conexión y permisos."}}
+ }
+ LaunchedEffect(signed){if(signed)while(true){clock=System.currentTimeMillis();kotlinx.coroutines.delay(500)}}
  DisposableEffect(signed){
-  if(!signed)onDispose{} else {
-   val ref=FirebaseDatabase.getInstance("https://aquacontrol-7583a-default-rtdb.firebaseio.com/").getReference("aquacontrol/actual")
-   val listener=object:ValueEventListener{
-    override fun onDataChange(snapshot:DataSnapshot){soil=snapshot.child("sueloObservado");irrigation=snapshot.child("riego");error=""}
-    override fun onCancelled(e:DatabaseError){error=e.message}
-   }
-   ref.addValueEventListener(listener);onDispose{ref.removeEventListener(listener)}
+  if(!signed){
+   soil=null;irrigation=null;manual=null;lastValid=null;firebaseOnline=false;offset=null;error=""
+   orderId=null;ack=null;orderError="";confirm=false;onDispose{}
+  }else{
+   val actual=database.getReference("aquacontrol/actual")
+   val live=database.getReference(".info/connected")
+   val skew=database.getReference(".info/serverTimeOffset")
+   val a=actual.observe({s->
+    soil=s.child("sueloObservado");irrigation=s.child("riego");manual=s.child("manual")
+    val current=irrigation
+    if(current.truth("vigente")&&current.index()!=null&&
+       (current.ms("recibidoEn")?:0L)>(lastValid.ms("recibidoEn")?:0L))lastValid=current
+    error="";clock=System.currentTimeMillis()
+   },{error="No se pudo leer la telemetría de Firebase."})
+   val c=live.observe({s->firebaseOnline=s.getValue(Boolean::class.java)==true;clock=System.currentTimeMillis()},
+      {firebaseOnline=false})
+   val k=skew.observe({s->offset=(s.value as? Number)?.toLong();clock=System.currentTimeMillis()},
+      {offset=null})
+   onDispose{actual.removeEventListener(a);live.removeEventListener(c);skew.removeEventListener(k)}
   }
  }
+ DisposableEffect(signed,orderId){
+  val id=orderId
+  if(!signed||id==null)onDispose{} else {
+   val ref=database.getReference("aquacontrol/ordenes").child(id)
+   val l=ref.observe({ack=it},{orderError="Sin acceso a la confirmación de la orden."})
+   onDispose{ref.removeEventListener(l)}
+  }
+ }
+ if(signed&&confirm)AlertDialog(
+  onDismissRequest={confirm=false},
+  title={Text("Riego manual simulado")},
+  text={Text("Enviar una sola dosis simulada de 0,100 L. El nodo B puede rechazarla si cambia alguna condición.")},
+  confirmButton={TextButton(onClick={confirm=false;requestDose()},enabled=ready&&orderId==null){Text("Enviar dosis")}},
+  dismissButton={TextButton(onClick={confirm=false}){Text("Cancelar")}}
+ )
  Surface(Modifier.fillMaxSize(),color=Bg){Column(Modifier.fillMaxSize().safeDrawingPadding()){
- if(!signed) Login(onLogin={e,p,done->auth.signInWithEmailAndPassword(e,p).addOnCompleteListener{task->if(task.isSuccessful){signed=true;done("")}else done(task.exception?.localizedMessage?:"No se pudo iniciar sesión")}}) else {
- Row(Modifier.fillMaxWidth().background(Color.White).padding(22.dp,18.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Tag("DATOS EN VIVO");Txt(if(page=="Control")"Control de riego" else page,24,bold=true)};OutlinedIconButton(onClick={auth.signOut();signed=false},shape=RoundedCornerShape(13.dp)){Glyph(R.drawable.aq_logout)}}
+ if(!signed) Login(
+  onLogin={email,password,done->
+   auth.signInWithEmailAndPassword(email,password).addOnCompleteListener{
+    done(if(it.isSuccessful) "" else "No se pudo iniciar sesión. Revisa tus datos y tu conexión.")
+   }
+  },
+  onGoogle={done->
+   val clientId=googleClientId
+   if(clientId==null)done("Acceso con Google pendiente de configurar en Firebase.")
+   else scope.launch {
+    try {
+     val option=GetSignInWithGoogleOption.Builder(clientId).build()
+     val request=GetCredentialRequest.Builder().addCredentialOption(option).build()
+     val credential=credentials.getCredential(context,request).credential
+     if(credential !is CustomCredential ||
+        credential.type!=GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL){
+      done("No se recibió una credencial válida de Google.")
+     } else {
+      val token=GoogleIdTokenCredential.createFrom(credential.data).idToken
+      auth.signInWithCredential(GoogleAuthProvider.getCredential(token,null)).addOnCompleteListener{
+       done(if(it.isSuccessful) "" else "Firebase no pudo iniciar sesión con Google. Revisa la cuenta y la conexión.")
+      }
+     }
+    } catch(_:GetCredentialCancellationException){
+     done("")
+    } catch(_:NoCredentialException){
+     done("No hay una cuenta de Google disponible en este dispositivo.")
+    } catch(_:GetCredentialException){
+     done("No se pudo abrir el acceso con Google. Revisa Google Play y la conexión.")
+    } catch(_:GoogleIdTokenParsingException){
+     done("No se pudo verificar la credencial de Google.")
+    }
+   }
+  }
+ ) else {
+ Row(Modifier.fillMaxWidth().background(Color.White).padding(22.dp,18.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Tag(if(state==LinkState.VALID)"DATOS EN VIVO" else "SUPERVISIÓN",if(state==LinkState.VALID)Green else Muted);Txt(if(page=="Control")"Control de riego" else page,24,bold=true)};OutlinedIconButton(onClick={
+  auth.signOut()
+  scope.launch{try{credentials.clearCredentialState(ClearCredentialStateRequest())}catch(_:ClearCredentialException){}}
+ },shape=RoundedCornerShape(13.dp)){Glyph(R.drawable.aq_logout)}}
  Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
  if(error.isNotEmpty())Panel{Txt("Firebase: $error",12,Red)}
- when(page){"Inicio"->Home(soil,irrigation,now);"Control"->Control(irrigation,now);"Alertas"->Alerts(irrigation,now);"Historial"->History()}
+ when(page){
+  "Inicio"->Home(soil,irrigation,lastValid,now,state)
+  "Control"->Control(irrigation,now,state,ready,orderId,phase,ack.field("motivo"),timedOut,orderError,
+   onDose={confirm=true},onClear={orderId=null;ack=null;orderError=""})
+  "Alertas"->Alerts(irrigation,state)
+  "Historial"->History()
+ }
  }
  Row(Modifier.fillMaxWidth().background(Color.White).border(BorderStroke(1.dp,Line)).padding(horizontal=8.dp)){
  listOf("Inicio" to R.drawable.aq_home,"Control" to R.drawable.aq_sliders,"Alertas" to R.drawable.aq_bell,"Historial" to R.drawable.aq_history).forEach{(label,icon)->
@@ -79,10 +204,34 @@ class MainActivity:ComponentActivity(){
  }}
 }
 private fun DataSnapshot?.field(key:String)=this?.child(key)?.value?.toString()
-private fun DataSnapshot?.age(now:Long):Long=now-(this?.child("recibidoEn")?.getValue(Long::class.java)?:0L)
-private fun DataSnapshot?.live(now:Long)=this?.field("vigente")=="1" && this.age(now) in 0..6000
-@Composable private fun Login(onLogin:(String,String,(String)->Unit)->Unit){
- var email by rememberSaveable{mutableStateOf("")};var pass by rememberSaveable{mutableStateOf("")};var show by rememberSaveable{mutableStateOf(false)};var message by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
+private fun DataSnapshot?.ms(key:String)=(this?.child(key)?.value as? Number)?.toLong()
+private fun DataSnapshot?.truth(key:String)=this.field(key) in setOf("1","true")
+private fun DataSnapshot?.index()=this.field("indice")?.toIntOrNull()?.takeIf{it in 0..100}
+private fun DatabaseReference.observe(updated:(DataSnapshot)->Unit,failed:()->Unit):ValueEventListener =
+ addValueEventListener(object:ValueEventListener{
+  override fun onDataChange(snapshot:DataSnapshot){updated(snapshot)}
+  override fun onCancelled(error:DatabaseError){failed()}
+ })
+private fun LinkState.badge()=when(this){
+ LinkState.FIREBASE_OFFLINE->"Firebase sin conexión"
+ LinkState.SYNCING->"Sincronizando reloj"
+ LinkState.WAITING_B->"Esperando primer informe"
+ LinkState.STALE_B->"Nodo B sin informe reciente"
+ LinkState.STALE_SOIL->"Suelo no vigente"
+ LinkState.VALID->"Lectura vigente"
+}
+private fun LinkState.hasRecentB()=this in setOf(LinkState.VALID,LinkState.STALE_SOIL)
+private fun since(now:Long, stamp:Long?):String = when {
+ stamp==null||stamp<=0 -> "Sin registro"
+ now<stamp -> "Hora pendiente de sincronizar"
+ now-stamp<60_000 -> "Hace ${(now-stamp)/1000} s"
+ else -> "Hace ${(now-stamp)/60_000} min"
+}
+@Composable private fun Login(
+ onLogin:(String,String,(String)->Unit)->Unit,
+ onGoogle:((String)->Unit)->Unit
+){
+ var email by rememberSaveable{mutableStateOf("")};var pass by remember{mutableStateOf("")};var show by rememberSaveable{mutableStateOf(false)};var message by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
  Spacer(Modifier.height(22.dp));Tag("ACCESO SEGURO")
  Box(Modifier.padding(top=12.dp).size(84.dp).clip(RoundedCornerShape(27.dp)).background(Brush.linearGradient(listOf(Color(0xFF67A590),Color(0xFF5793B3)))),contentAlignment=Alignment.Center){Glyph(R.drawable.aq_drop,45,Color.White)}
@@ -93,37 +242,89 @@ private fun DataSnapshot?.live(now:Long)=this?.field("vigente")=="1" && this.age
  OutlinedTextField(pass,{pass=it},visualTransformation=if(show)VisualTransformation.None else PasswordVisualTransformation(),singleLine=true,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth())
  Row(verticalAlignment=Alignment.CenterVertically){Checkbox(show,{show=it});Txt("Mostrar contraseña",12,Muted)}
  Button(onClick={busy=true;onLogin(email.trim(),pass){message=it;busy=false}},enabled=!busy&&email.isNotBlank()&&pass.isNotBlank(),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth().height(48.dp)){Txt(if(busy)"Conectando…" else "Iniciar sesión",13,Color.White,true)}
+ OutlinedButton(
+  onClick={busy=true;message="";onGoogle{message=it;busy=false}},
+  enabled=!busy,
+  shape=RoundedCornerShape(12.dp),
+  modifier=Modifier.fillMaxWidth().height(48.dp)
+ ){Txt("Continuar con Google",13,Ink,true)}
  }
  if(message.isNotEmpty())Txt(message,12,Red)
  }
 }
-@Composable private fun Home(soil:DataSnapshot?, irrigation:DataSnapshot?,now:Long){
- val fresh=irrigation.live(now)
- val connected=irrigation.age(now) in 0..6000
- val index=if(fresh)irrigation.field("indice")?.toIntOrNull() else null
- Panel{Txt("ZONA SUPERVISADA",10,Muted,true);Txt("Zona de cultivo 01",20,bold=true);Txt("Sensor de suelo · posición manual",11,Muted)}
- Box(Modifier.fillMaxWidth().height(116.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Soft,Color(0xFFEAF3F5)))),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Glyph(R.drawable.aq_drop,28);Txt("SENSOR-01",12,bold=true)}}
- Panel{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Txt("Índice relativo de humedad",12,Muted);Txt(index?.let{"$it /100"}?:"— /100",30,bold=true)};Tag(if(fresh)"Lectura vigente" else if(connected)"Datos vencidos" else "Sin conexión",if(fresh)Green else Red)}
- Box(Modifier.fillMaxWidth().height(6.dp).background(Line,RoundedCornerShape(5.dp))){Box(Modifier.fillMaxWidth((index?:0).coerceIn(0,100)/100f).fillMaxHeight().background(Green,RoundedCornerShape(5.dp)))}
- Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Txt("Seco",9,Muted);Txt("Óptimo",9,Muted);Txt("Húmedo",9,Muted)}}
- Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Mini("Tanque",if(connected)if(irrigation.field("tanqueOK")=="1")"Disponible" else "Vacío" else "Sin datos",R.drawable.aq_tank,Modifier.weight(1f));Mini("Riego",if(connected)if(irrigation.field("riego")=="1")"Activo" else "Detenido" else "Sin datos",R.drawable.aq_pump,Modifier.weight(1f))}
- Panel{Txt("Volumen simulado acumulado",10,Muted);Txt(if(connected)"${irrigation.field("total_sim")?:"0.000"} L" else "Sin medición actual",14,bold=true)}
- Panel{Txt("Conexión",12,bold=true);Txt(if(connected)"Estado recibido del nodo B" else "Nodo B sin informe reciente",12,if(connected)Green else Red);Txt("Suelo observado: ${soil.field("indice")?:"—"}/100 (no acredita vigencia)",11,Muted)}
+@Composable private fun Home(soil:DataSnapshot?, b:DataSnapshot?, last:DataSnapshot?, now:Long,state:LinkState){
+ val fresh=state==LinkState.VALID
+ val index=displayedIndex(state,b.index(),last.index())
+ Panel{
+  Txt("Zona de cultivo 01",20,bold=true)
+  Tag(state.badge(),if(fresh)Green else Red)
+  Txt("Sensor de suelo · SENSOR-01",11,Muted)
+ }
+ Panel{
+  Txt("Índice relativo de humedad",12,Muted)
+  Txt(index?.let{"$it /100"}?:"- /100",30,bold=true)
+  if(index!=null)Txt(if(fresh)"Validado por nodo B" else "Última lectura validada · no vigente",11,Muted)
+  if(index!=null)Box(Modifier.fillMaxWidth().height(6.dp).background(Line,RoundedCornerShape(6.dp))){
+   Box(Modifier.fillMaxWidth(index/100f).fillMaxHeight().background(if(fresh)Green else Muted))
+  }
+ }
+ if(b?.exists()==true)Panel{
+  Txt(if(state.hasRecentB())"Último estado informado por Riego" else "Último estado guardado · no vigente",12,bold=true)
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   Mini("Tanque",when(b.field("tanqueOK")){"1"->"Disponible";"0"->"Vacío";else->"Sin datos"},R.drawable.aq_tank,Modifier.weight(1f))
+   Mini("Salida",when(b.field("riego")){"1"->"Activa";"0"->"Detenida";else->"Sin datos"},R.drawable.aq_pump,Modifier.weight(1f))
+  }
+  Txt("Dosis simulada: ${b.field("dosis_sim")?:"-"} L",12)
+  Txt("Acumulado simulado: ${b.field("total_sim")?:"-"} L",12)
+  Txt("Duración de dosis: ${b.field("duracion_dosis_s")?:"-"} s",12)
+  Txt("Informe B: ${since(now,b.ms("recibidoEn"))}",11,Muted)
+ }
+ if(soil.index()!=null)Panel{
+  Txt("Sensor A: ${soil.index()} /100",13,bold=true)
+  Txt("${since(now,soil.ms("recibidaEn"))} · observación, no habilita el riego",11,Muted)
+ }
 }
-@Composable private fun Control(irrigation:DataSnapshot?,now:Long){
- val online=irrigation.age(now) in 0..6000
- val valid=irrigation.live(now)
- Panel{Txt("ESTADO DEL SISTEMA",10,Muted,true);Txt(if(online)irrigation.field("estado")?:"Sin datos" else "Sin conexión",20,bold=true);Tag(if(valid)"Lectura vigente" else "Inicio bloqueado",if(valid)Green else Red)}
- Box(Modifier.fillMaxWidth().height(172.dp).clip(RoundedCornerShape(18.dp)).background(Soft),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Glyph(R.drawable.aq_pump,40);Txt(if(online&&irrigation.field("riego")=="1")"Regando" else "Detenido",21);Txt("Salida informada por nodo B",11,Muted)}}
- Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Mini("Tanque",if(online)if(irrigation.field("tanqueOK")=="1")"Disponible" else "Vacío" else "Sin datos",R.drawable.aq_tank,Modifier.weight(1f));Mini("Dosis",if(online)"${irrigation.field("dosis_sim")?:"0.000"} L" else "Sin datos",R.drawable.aq_drop,Modifier.weight(1f))}
- Panel{Txt("Órdenes remotas",14,bold=true);Txt("Aún no habilitadas desde Android. Para demostrar una dosis usa R en el monitor serial de A y observa la confirmación del nodo B.",12,Muted)}
+@Composable private fun Control(
+ b:DataSnapshot?,now:Long,state:LinkState,ready:Boolean,orderId:String?,phase:String?,reason:String?,
+ timedOut:Boolean,orderError:String,onDose:()->Unit,onClear:()->Unit
+){
+ val end=phase in setOf("TERMINADA","RECHAZADA","SIN_CONFIRMACION")
+ Panel{
+  Txt("Estado del sistema",20,bold=true)
+  Tag(state.badge(),if(state==LinkState.VALID)Green else Red)
+  if(b?.exists()==true){
+   Txt((if(state.hasRecentB()) "" else "Último estado: ")+(b.field("estado")?:"Sin datos"),14,bold=true)
+   Txt("Informe B: ${since(now,b.ms("recibidoEn"))}",11,Muted)
+  }
+ }
+ Panel{
+  Txt("Riego manual simulado",17,bold=true)
+  Txt("Una pulsación solicita una dosis de 0,100 L. El nodo B decide si puede ejecutarla.",12,Muted)
+  if(!ready)Txt("No disponible: se requiere lectura vigente, tanque disponible y enlace manual habilitado.",11,Red)
+  Button(onClick=onDose,enabled=ready&&orderId==null,modifier=Modifier.fillMaxWidth()){Text("Solicitar dosis manual")}
+  if(orderId!=null){
+   val status=when(phase){
+    "ENVIADA"->"Enviada al nodo; falta confirmación"
+    "EJECUTADA"->"El nodo B confirmó el inicio"
+    "TERMINADA"->"El nodo B confirmó el término"
+    "RECHAZADA"->"Orden rechazada"
+    "SIN_CONFIRMACION"->"Sin confirmación: resultado desconocido"
+    else->if(timedOut)"Sin confirmación: resultado desconocido" else "Solicitud registrada; esperando al puente"
+   }
+   Txt(status,13,if(timedOut||phase=="RECHAZADA"||phase=="SIN_CONFIRMACION")Red else Ink,true)
+   if(!reason.isNullOrBlank())Txt(reason.replace('_',' '),11,Muted)
+   if(timedOut||phase=="SIN_CONFIRMACION")Txt("Verifica la salida del nodo B antes de solicitar otra dosis.",11,Red)
+   if(end||timedOut)OutlinedButton(onClick=onClear){Text("Cerrar seguimiento")}
+  }
+  if(orderError.isNotEmpty())Txt(orderError,11,Red)
+ }
 }
-@Composable private fun Alerts(irrigation:DataSnapshot?,now:Long){
- val online=irrigation.age(now) in 0..6000
- val state=if(online)irrigation.field("estado")?:"Sin datos" else "DISPOSITIVO_DESCONECTADO"
- Panel{Txt("Estado actual",12,Muted);Txt(state,18,if(state=="ESPERA_SUELO"||state.contains("DESCONECTADO"))Red else Ink,true)}
- if(!online||irrigation.field("vigente")!="1")Panel{Glyph(R.drawable.aq_warning);Txt("Lectura no vigente o nodo desconectado",13,Red,true);Txt("El controlador impide iniciar riego con datos vencidos.",11,Muted)}
- if(online&&irrigation.field("bloqueo")=="1")Panel{Txt("Protección activada: $state",14,Red,true);Txt("Comprueba la causa antes de rearmar en el nodo B.",11,Muted)}
+@Composable private fun Alerts(irrigation:DataSnapshot?,link:LinkState){
+ val online=link.hasRecentB()
+ val state=if(online)irrigation.field("estado")?:"Sin datos" else link.badge()
+ Panel{Txt("Estado actual",18,bold=true);Txt(state,14,if(link==LinkState.VALID)Green else Red,true)}
+ if(link!=LinkState.VALID)Panel{Glyph(R.drawable.aq_warning);Txt("Riego manual no disponible",13,Red,true);Txt("El nodo B no debe iniciar una dosis con datos vencidos.",11,Muted)}
+ if(online&&irrigation.truth("bloqueo"))Panel{Txt("Protección activada: $state",14,Red,true);Txt("Comprueba la causa antes de rearmar en el nodo B.",11,Muted)}
 }
 @Composable private fun History(){Panel{Txt("Historial",20,bold=true);Txt("Aún no hay historial sincronizado en esta versión. El estado actual y las mediciones provienen de Firebase en tiempo real.",12,Muted)}}
 @Composable private fun Mini(label:String,value:String,icon:Int,modifier:Modifier){Surface(modifier,color=Color.White,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Line)){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.background(Soft,RoundedCornerShape(10.dp)).padding(8.dp)){Glyph(icon,19)};Column{Txt(label,9,Muted);Txt(value,11,bold=true)}}}}

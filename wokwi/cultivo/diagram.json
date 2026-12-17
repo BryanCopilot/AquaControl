@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "author": "AquaControl",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "left": 0,
+      "top": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "soil",
+      "left": -230,
+      "top": 0,
+      "attrs": {
+        "value": "716"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "dry",
+      "left": 260,
+      "top": 0,
+      "attrs": {
+        "color": "orange"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rdry",
+      "left": 180,
+      "top": 25,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "on",
+      "left": 250,
+      "top": 140,
+      "attrs": {
+        "color": "blue",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "off",
+      "left": 250,
+      "top": 240,
+      "attrs": {
+        "color": "red",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "title",
+      "left": -180,
+      "top": -110,
+      "attrs": {
+        "text": "A CULTIVO - SENSOR-01 / ZONA-01"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l1",
+      "left": -300,
+      "top": -40,
+      "attrs": {
+        "text": "INDICE RELATIVO 0 seco / 100 humedo"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l2",
+      "left": 150,
+      "top": -40,
+      "attrs": {
+        "text": "NARANJA = suelo seco (no estado de bomba)"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l3",
+      "left": 180,
+      "top": 330,
+      "attrs": {
+        "text": "AZUL: dosis R / ROJO: parada S"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "soil:VCC",
+      "esp:3V3",
+      "red",
+      [
+        "v35",
+        "h70",
+        "v-80"
+      ]
+    ],
+    [
+      "soil:GND",
+      "esp:GND.2",
+      "black",
+      [
+        "v70",
+        "h90"
+      ]
+    ],
+    [
+      "soil:SIG",
+      "esp:D34",
+      "green",
+      [
+        "v45",
+        "h110"
+      ]
+    ],
+    [
+      "esp:D23",
+      "rdry:1",
+      "green",
+      []
+    ],
+    [
+      "rdry:2",
+      "dry:A",
+      "green",
+      []
+    ],
+    [
+      "dry:C",
+      "esp:GND.1",
+      "black",
+      [
+        "v30",
+        "h-60"
+      ]
+    ],
+    [
+      "on:1.l",
+      "esp:D18",
+      "blue",
+      []
+    ],
+    [
+      "on:2.l",
+      "esp:GND.2",
+      "black",
+      [
+        "h-60",
+        "v30"
+      ]
+    ],
+    [
+      "off:1.l",
+      "esp:D19",
+      "blue",
+      []
+    ],
+    [
+      "off:2.l",
+      "esp:GND.2",
+      "black",
+      [
+        "h-60",
+        "v30"
+      ]
+    ]
+  ],
+  "dependencies": {}
+}

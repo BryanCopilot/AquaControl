@@ -1,6 +1,7 @@
 {
   "project_info": {
     "project_number": "403350753263",
+    "firebase_url": "https://aquacontrol-7583a-default-rtdb.firebaseio.com",
     "project_id": "aquacontrol-7583a",
     "storage_bucket": "aquacontrol-7583a.firebasestorage.app"
   },
@@ -12,7 +13,20 @@
           "package_name": "com.example.aquacontrol"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "403350753263-ees1s4usi35vb8fv4ff4r1qfp4ffncs0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.aquacontrol",
+            "certificate_hash": "4f2b957e6e668262e2ecaa239f67e2332312c2b1"
+          }
+        },
+        {
+          "client_id": "403350753263-2374viqfco0t20am0pfkpoj0118vl1rs.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCNcbpfuqeeypyLEXyvJ4GHD29yjlvmN-o"
@@ -20,7 +34,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "403350753263-2374viqfco0t20am0pfkpoj0118vl1rs.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

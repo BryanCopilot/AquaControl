@@ -1,0 +1,2 @@
+firebase-admin>=6.5,<8
+paho-mqtt>=2.0,<3

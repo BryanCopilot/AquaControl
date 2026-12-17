@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "author": "AquaControl",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "left": 0,
+      "top": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "tank",
+      "left": -210,
+      "top": 0,
+      "attrs": {
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-clock-generator",
+      "id": "clock",
+      "left": -330,
+      "top": 160,
+      "attrs": {
+        "frequency": "15"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "flow",
+      "left": -210,
+      "top": 160,
+      "attrs": {
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "pump",
+      "left": 270,
+      "top": 0,
+      "attrs": {
+        "color": "blue"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "rpump",
+      "left": 190,
+      "top": 25,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "alarm",
+      "left": 270,
+      "top": 90,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "ralarm",
+      "left": 190,
+      "top": 115,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "stop",
+      "left": 270,
+      "top": 190,
+      "attrs": {
+        "color": "red",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "reset",
+      "left": 270,
+      "top": 290,
+      "attrs": {
+        "color": "blue",
+        "bounce": "0"
+      }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "buzz",
+      "left": 80,
+      "top": 340,
+      "attrs": {
+        "volume": "0.1"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "title",
+      "left": -190,
+      "top": -110,
+      "attrs": {
+        "text": "B RIEGO - SOLO SIMULACION / ZONA-01"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l1",
+      "left": -310,
+      "top": -40,
+      "attrs": {
+        "text": "TANQUE: izquierda OK / derecha VACIO"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l2",
+      "left": -350,
+      "top": 100,
+      "attrs": {
+        "text": "FLUJO: izquierda 15 Hz / derecha SIN FLUJO"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l3",
+      "left": 150,
+      "top": -40,
+      "attrs": {
+        "text": "LED AZUL: salida de riego GPIO16 / RX2"
+      }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "l4",
+      "left": 180,
+      "top": 380,
+      "attrs": {
+        "text": "ROJO: parar / AZUL: rearmar"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "tank:1",
+      "esp:GND.2",
+      "black",
+      [
+        "v40"
+      ]
+    ],
+    [
+      "tank:2",
+      "esp:D26",
+      "orange",
+      [
+        "v20",
+        "h100"
+      ]
+    ],
+    [
+      "clock:CLK",
+      "flow:1",
+      "purple",
+      []
+    ],
+    [
+      "flow:2",
+      "esp:D27",
+      "purple",
+      [
+        "v30",
+        "h100"
+      ]
+    ],
+    [
+      "flow:3",
+      "esp:GND.2",
+      "black",
+      [
+        "v50"
+      ]
+    ],
+    [
+      "esp:RX2",
+      "rpump:1",
+      "green",
+      []
+    ],
+    [
+      "rpump:2",
+      "pump:A",
+      "green",
+      []
+    ],
+    [
+      "pump:C",
+      "esp:GND.1",
+      "black",
+      [
+        "v30",
+        "h-60"
+      ]
+    ],
+    [
+      "esp:D22",
+      "ralarm:1",
+      "green",
+      []
+    ],
+    [
+      "ralarm:2",
+      "alarm:A",
+      "green",
+      []
+    ],
+    [
+      "alarm:C",
+      "esp:GND.1",
+      "black",
+      [
+        "v30",
+        "h-60"
+      ]
+    ],
+    [
+      "stop:1.l",
+      "esp:D19",
+      "blue",
+      []
+    ],
+    [
+      "stop:2.l",
+      "esp:GND.2",
+      "black",
+      [
+        "h-60",
+        "v30"
+      ]
+    ],
+    [
+      "reset:1.l",
+      "esp:D18",
+      "blue",
+      []
+    ],
+    [
+      "reset:2.l",
+      "esp:GND.2",
+      "black",
+      [
+        "h-60",
+        "v30"
+      ]
+    ],
+    [
+      "buzz:1",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "buzz:2",
+      "esp:D21",
+      "orange",
+      []
+    ]
+  ],
+  "dependencies": {}
+}
