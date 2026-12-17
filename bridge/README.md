@@ -3,7 +3,7 @@
 ## Preparacion
 - Python 3.11 y dependencias de requirements.txt.
 - Asignar AQUACONTROL_SERVICE_ACCOUNT a la ruta local de una cuenta de servicio del proyecto de pruebas. Los lanzadores también detectan el JSON existente en Descargas si no se configuró la variable. No subirlo ni adjuntarlo.
-- Los nodos A v0.3 y B v0.4 de Wokwi deben estar ejecutándose en ventanas separadas, idealmente con velocidad cercana al 100 %. Verificar «MQTT A conectado» y «MQTT B conectado» en Serial.
+- Los nodos A v0.3 y B v0.5 de Wokwi deben estar ejecutándose en ventanas separadas, idealmente con velocidad cercana al 100 %. Verificar «MQTT A conectado» y «MQTT B conectado» en Serial.
 - El broker público comparte tráfico sin cifrado y solo se usa para simulación. No conectar bombas ni componentes reales. Esta implementación no firma su telemetría general; la firma HMAC cubre solamente estado, orden y confirmación del canal de control manual. No se incorporan datos privados al MQTT.
 
 ## Telemetría (T)

@@ -21,8 +21,36 @@ internal fun telemetryState(
 internal fun displayedIndex(state: LinkState, current: Int?, lastValid: Int?): Int? =
     (if (state == LinkState.VALID) current else lastValid)?.takeIf { it in 0..100 }
 
+internal enum class ManualAvailability {
+    READY, FIREBASE_OFFLINE, SYNCING, WAITING_B, NODE_REPORT_STALE, SOIL_STALE,
+    PROTECTED, PUMPING, TANK_EMPTY, LINK_NOT_PAIRED, LINK_STALE, NODE_NOT_READY
+}
+
+internal fun manualAvailability(
+    state: LinkState, now: Long, readyAt: Long?, ready: Boolean,
+    waterAvailable: Boolean, pumping: Boolean, protection: Boolean
+): ManualAvailability {
+    when (state) {
+        LinkState.FIREBASE_OFFLINE -> return ManualAvailability.FIREBASE_OFFLINE
+        LinkState.SYNCING -> return ManualAvailability.SYNCING
+        LinkState.WAITING_B -> return ManualAvailability.WAITING_B
+        LinkState.STALE_B -> return ManualAvailability.NODE_REPORT_STALE
+        LinkState.STALE_SOIL -> return ManualAvailability.SOIL_STALE
+        LinkState.VALID -> Unit
+    }
+    return when {
+        protection -> ManualAvailability.PROTECTED
+        pumping -> ManualAvailability.PUMPING
+        !waterAvailable -> ManualAvailability.TANK_EMPTY
+        readyAt == null -> ManualAvailability.LINK_NOT_PAIRED
+        !withinFreshWindow(now, readyAt) -> ManualAvailability.LINK_STALE
+        !ready -> ManualAvailability.NODE_NOT_READY
+        else -> ManualAvailability.READY
+    }
+}
+
 internal fun canRequestManual(
     state: LinkState, now: Long, readyAt: Long?, ready: Boolean,
     waterAvailable: Boolean, pumping: Boolean, protection: Boolean
-): Boolean = state == LinkState.VALID && ready && withinFreshWindow(now, readyAt) &&
-    waterAvailable && !pumping && !protection
+): Boolean = manualAvailability(state, now, readyAt, ready, waterAvailable, pumping, protection) ==
+    ManualAvailability.READY

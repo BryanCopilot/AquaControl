@@ -47,7 +47,7 @@ def init_pairing():
     try:
         input("Cuando B diga CONTROL MANUAL EMPAREJADO, vuelve aqui y pulsa Enter: ")
     finally:
-        subprocess.run(cp + ["$v=[Console]::In.ReadToEnd(); if ((Get-Clipboard -Raw) -ceq $v) { Set-Clipboard -Value '' }"],
+        subprocess.run(cp + ["$v=[Console]::In.ReadToEnd(); if ((Get-Clipboard -Raw) -ceq $v) { Set-Clipboard -Value ' ' }"],
                        input=marker, text=True, check=False)
     return key
 

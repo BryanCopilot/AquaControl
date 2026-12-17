@@ -32,4 +32,18 @@ class TelemetryPolicyTest {
         assertFalse(canRequestManual(LinkState.VALID, now, 19_999, false, true, false, false))
         assertFalse(canRequestManual(LinkState.STALE_SOIL, now, 19_999, true, true, false, false))
     }
+    @Test fun explainsIndependentManualInterlocks() {
+        fun status(state: LinkState = LinkState.VALID, at: Long? = 19_999, ready: Boolean = true,
+                   water: Boolean = true, pumping: Boolean = false, protection: Boolean = false) =
+            manualAvailability(state, now, at, ready, water, pumping, protection)
+        assertEquals(ManualAvailability.READY, status())
+        assertEquals(ManualAvailability.LINK_NOT_PAIRED, status(at = null))
+        assertEquals(ManualAvailability.LINK_STALE, status(at = 13_999))
+        assertEquals(ManualAvailability.NODE_NOT_READY, status(ready = false))
+        assertEquals(ManualAvailability.TANK_EMPTY, status(at = null, water = false))
+        assertEquals(ManualAvailability.PUMPING, status(pumping = true))
+        assertEquals(ManualAvailability.PROTECTED, status(protection = true))
+        assertEquals(ManualAvailability.NODE_REPORT_STALE, status(state = LinkState.STALE_B))
+        assertEquals(ManualAvailability.SOIL_STALE, status(state = LinkState.STALE_SOIL))
+    }
 }

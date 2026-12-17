@@ -90,16 +90,19 @@ class MainActivity:ComponentActivity(){
  var confirm by remember{mutableStateOf(false)}
  val now=clock+(offset?:0L)
  fun linkAt(at:Long)=telemetryState(firebaseOnline,offset!=null,at,irrigation.ms("recibidoEn"),irrigation.truth("vigente")&&irrigation.index()!=null)
- fun eligible(at:Long)=canRequestManual(linkAt(at),at,manual.ms("recibidoEn"),manual.truth("ready"),
+ fun availabilityAt(at:Long)=manualAvailability(linkAt(at),at,manual.ms("recibidoEn"),manual.truth("ready"),
   irrigation.truth("tanqueOK"),irrigation.field("riego")!="0",irrigation.field("bloqueo")!="0")
  val state=linkAt(now)
- val ready=eligible(now)
+ val availability=availabilityAt(now)
+ val ready=availability==ManualAvailability.READY
  val phase=ack.field("estado")
  val settled=phase in setOf("TERMINADA","RECHAZADA","SIN_CONFIRMACION")
  val timedOut=orderId!=null&&!settled&&(clock-orderWall>=20_000L)
  fun requestDose(){
   val intent=System.currentTimeMillis()+(offset?:0L)
-  if(!eligible(intent)||orderId!=null){orderError="Riego bloqueado: revisa la conexión y el nodo B.";return}
+  val blocked=availabilityAt(intent)
+  if(blocked!=ManualAvailability.READY){orderError=blocked.explanation();return}
+  if(orderId!=null)return
   val r=database.getReference("aquacontrol/ordenes").push()
   val id=r.key?:return
   orderId=id;orderWall=System.currentTimeMillis();ack=null;orderError=""
@@ -188,7 +191,7 @@ class MainActivity:ComponentActivity(){
  if(error.isNotEmpty())Panel{Txt("Firebase: $error",12,Red)}
  when(page){
   "Inicio"->Home(soil,irrigation,lastValid,now,state)
-  "Control"->Control(irrigation,now,state,ready,orderId,phase,ack.field("motivo"),timedOut,orderError,
+  "Control"->Control(irrigation,now,state,availability,orderId,phase,ack.field("motivo"),timedOut,orderError,
    onDose={confirm=true},onClear={orderId=null;ack=null;orderError=""})
   "Alertas"->Alerts(irrigation,state)
   "Historial"->History()
@@ -284,8 +287,27 @@ private fun since(now:Long, stamp:Long?):String = when {
   Txt("${since(now,soil.ms("recibidaEn"))} · observación, no habilita el riego",11,Muted)
  }
 }
+private fun ManualAvailability.explanation()=when(this){
+ ManualAvailability.READY->"Riego manual disponible."
+ ManualAvailability.FIREBASE_OFFLINE->"Sin conexión con Firebase. No se puede enviar una dosis."
+ ManualAvailability.SYNCING->"Sincronizando el reloj. Espera antes de enviar una dosis."
+ ManualAvailability.WAITING_B->"Todavía no llega un informe del nodo B."
+ ManualAvailability.NODE_REPORT_STALE->"El informe del nodo B venció. Verifica que B siga ejecutándose y que el puente esté activo."
+ ManualAvailability.SOIL_STALE->"Riego recibe informes, pero no tiene una lectura vigente del suelo."
+ ManualAvailability.PROTECTED->"Protección del nodo B activada. Revisa la causa antes de rearmarlo."
+ ManualAvailability.PUMPING->"Hay una dosis en curso. Espera a que termine."
+ ManualAvailability.TANK_EMPTY->"El tanque no está disponible."
+ ManualAvailability.LINK_NOT_PAIRED->"La lectura es vigente, pero falta el enlace de control. Inicia el puente en modo manual y empareja el nodo B."
+ ManualAvailability.LINK_STALE->"La lectura es vigente, pero venció el enlace manual. Revisa el puente en modo manual y su emparejamiento."
+ ManualAvailability.NODE_NOT_READY->"El enlace manual está activo, pero el nodo B todavía no autoriza una dosis."
+}
+
+private fun DataSnapshot?.metric(key:String, digits:Int):String =
+ this.field(key)?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0}
+  ?.let{String.format(java.util.Locale.forLanguageTag("es-CL"),"%.${digits}f",it)} ?: "—"
+
 @Composable private fun Control(
- b:DataSnapshot?,now:Long,state:LinkState,ready:Boolean,orderId:String?,phase:String?,reason:String?,
+ b:DataSnapshot?,now:Long,state:LinkState,availability:ManualAvailability,orderId:String?,phase:String?,reason:String?,
  timedOut:Boolean,orderError:String,onDose:()->Unit,onClear:()->Unit
 ){
  val end=phase in setOf("TERMINADA","RECHAZADA","SIN_CONFIRMACION")
@@ -300,8 +322,8 @@ private fun since(now:Long, stamp:Long?):String = when {
  Panel{
   Txt("Riego manual simulado",17,bold=true)
   Txt("Una pulsación solicita una dosis de 0,100 L. El nodo B decide si puede ejecutarla.",12,Muted)
-  if(!ready)Txt("No disponible: se requiere lectura vigente, tanque disponible y enlace manual habilitado.",11,Red)
-  Button(onClick=onDose,enabled=ready&&orderId==null,modifier=Modifier.fillMaxWidth()){Text("Solicitar dosis manual")}
+  if(availability!=ManualAvailability.READY)Txt(availability.explanation(),12,Red)
+  Button(onClick=onDose,enabled=availability==ManualAvailability.READY&&orderId==null,modifier=Modifier.fillMaxWidth()){Text("Solicitar dosis manual")}
   if(orderId!=null){
    val status=when(phase){
     "ENVIADA"->"Enviada al nodo; falta confirmación"
@@ -317,6 +339,17 @@ private fun since(now:Long, stamp:Long?):String = when {
    if(end||timedOut)OutlinedButton(onClick=onClear){Text("Cerrar seguimiento")}
   }
   if(orderError.isNotEmpty())Txt(orderError,11,Red)
+ }
+ if(b?.exists()==true)Panel{
+  Txt("Consumo de agua simulado",17,bold=true)
+  Txt(if(state.hasRecentB()) "Datos del informe reciente del nodo B." else "Último informe · no vigente.",11,Muted)
+  when(b.field("modo")?.uppercase()){
+   "AUTO","AUTOMATICO"->Txt("Modo del nodo B: automático",12)
+   "MANUAL"->Txt("Modo del nodo B: manual",12)
+  }
+  Txt("Dosis: ${b.metric("dosis_sim",3)} L",13)
+  Txt("Acumulado desde el arranque del nodo: ${b.metric("total_sim",3)} L",13)
+  Txt("Duración de la dosis: ${b.metric("duracion_dosis_s",1)} s",12,Muted)
  }
 }
 @Composable private fun Alerts(irrigation:DataSnapshot?,link:LinkState){

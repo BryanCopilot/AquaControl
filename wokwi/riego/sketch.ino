@@ -68,8 +68,8 @@ void outputs(){
   if(sounding!=ctl.blocked){sounding=ctl.blocked;if(sounding)tone(BUZZER,1200);else noTone(BUZZER);}
 }
 void report(){
-  char buf[300];snprintf(buf,sizeof(buf),"estado=%s indice=%d vigente=%d riego=%d tanqueOK=%d dosis_sim=%.3f sesion_sim=%.3f total_sim=%.3f duracion_dosis_s=%.1f bloqueo=%d",
-  ctl.reason,humidity,fresh(),ctl.pump,water(),ctl.dose,ctl.session,ctl.total,ctl.duration(millis())/1000.0f,ctl.blocked);
+  char buf[300];snprintf(buf,sizeof(buf),"estado=%s indice=%d vigente=%d riego=%d tanqueOK=%d dosis_sim=%.3f sesion_sim=%.3f total_sim=%.3f duracion_dosis_s=%.1f bloqueo=%d modo=%s ciclo_servido=%d",
+  ctl.reason,humidity,fresh(),ctl.pump,water(),ctl.dose,ctl.session,ctl.total,ctl.duration(millis())/1000.0f,ctl.blocked,ctl.automatic?"AUTO":"MANUAL",ctl.episodeServed);
   Serial.println(buf);if(mqtt.connected())mqtt.publish(stateTopic.c_str(),buf,false);
   manualReadiness();
 }
@@ -120,7 +120,7 @@ void setup(){
   attachInterrupt(digitalPinToInterrupt(FLOW),pulseISR,RISING);
   mqtt.setServer(BROKER,1883);mqtt.setCallback(received);mqtt.setBufferSize(384);mqtt.setSocketTimeout(1);
   WiFi.setAutoReconnect(true);WiFi.begin("Wokwi-GUEST","",6);
-  Serial.println("B v0.4 SOLO SIMULACION | R dosis, S parar, A auto, X rearmar. 15Hz=2L/min SIMULADOS");
+  Serial.println("B v0.5 SOLO SIMULACION | R dosis, S parar, A auto dosis unica, X rearmar. 15Hz=2L/min SIMULADOS");
 }
 void loop(){
   uint32_t now=millis();
@@ -135,6 +135,7 @@ void loop(){
     char raw=(char)Serial.read();if(handleManualSerial(raw))continue;
     char c=toupper((unsigned char)raw);if(c=='R'||c=='S'||c=='A'||c=='X')apply(c);
   }
+  now=millis(); // la consola pudo iniciar una dosis despues de la primera lectura del reloj.
   if(now-lastTick>=20){
     lastTick=now;portENTER_CRITICAL(&mux);uint32_t n=pulses;pulses=0;portEXIT_CRITICAL(&mux);
     ctl.tick(now,humidity,fresh(),water(),n);outputs();finishDose();
